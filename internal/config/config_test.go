@@ -74,8 +74,41 @@ func isolateConfig(t *testing.T, args []string) {
 	flag.CommandLine = flag.NewFlagSet(t.Name(), flag.ContinueOnError)
 	flag.CommandLine.SetOutput(io.Discard)
 	os.Args = append([]string{"shortener"}, args...)
-	for _, name := range []string{"SERVER_ADDRESS", "BASE_URL", "FILE_STORAGE_PATH", "DATABASE_DSN", "SECRET_KEY", "MAX_SHORTEN_ATTEMPTS", "DELETE_BATCH_CONCURRENCY", "DELETE_BATCH_SIZE", "DELETION_TIMEOUT"} {
+	for _, name := range []string{"SERVER_ADDRESS", "BASE_URL", "FILE_STORAGE_PATH", "DATABASE_DSN", "SECRET_KEY", "MAX_SHORTEN_ATTEMPTS", "DELETE_BATCH_CONCURRENCY", "DELETE_BATCH_SIZE", "DELETION_TIMEOUT", "ENABLE_HTTPS"} {
 		t.Setenv(name, "")
+	}
+}
+
+func TestHTTPSConfig(t *testing.T) {
+	tests := []struct {
+		name        string
+		args        []string
+		envHTTPS    string
+		envBaseURL  string
+		wantSecured bool
+		wantBaseURL string
+	}{
+		{name: "default HTTP", wantBaseURL: "http://localhost:8080"},
+		{name: "HTTPS flag", args: []string{"-s"}, wantSecured: true, wantBaseURL: "https://localhost:8080"},
+		{name: "HTTPS environment", envHTTPS: "true", wantSecured: true, wantBaseURL: "https://localhost:8080"},
+		{name: "environment disables HTTPS", args: []string{"-s"}, envHTTPS: "false", wantBaseURL: "http://localhost:8080"},
+		{name: "explicit HTTP base URL", args: []string{"-s", "-b", "http://localhost:8080"}, wantSecured: true, wantBaseURL: "http://localhost:8080"},
+		{name: "explicit empty base URL", args: []string{"-s", "-b", ""}, wantSecured: true},
+		{name: "explicit HTTP base URL from environment", args: []string{"-s"}, envBaseURL: "http://localhost:8080", wantSecured: true, wantBaseURL: "http://localhost:8080"},
+		{name: "environment overrides base URL flag", args: []string{"-s", "-b", "https://flag.example"}, envBaseURL: "http://localhost:8080", wantSecured: true, wantBaseURL: "http://localhost:8080"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateConfig(t, tt.args)
+			t.Setenv("ENABLE_HTTPS", tt.envHTTPS)
+			t.Setenv("BASE_URL", tt.envBaseURL)
+
+			cfg, err := New()
+			require.NoError(t, err)
+			require.Equal(t, tt.wantSecured, cfg.Secured)
+			require.Equal(t, tt.wantBaseURL, cfg.BasicShortenAddress)
+		})
 	}
 }
 
