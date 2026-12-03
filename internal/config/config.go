@@ -23,6 +23,7 @@ type Config struct {
 	DeletionTimeout        int    `env:"DELETION_TIMEOUT"`
 	AuditFile              string `env:"AUDIT_FILE"`
 	AuditURL               string `env:"AUDIT_URL"`
+	Secured                bool   `env:"ENABLE_HTTPS"`
 }
 
 // New parses configuration and rejects invalid batch and timeout settings.
@@ -38,6 +39,7 @@ func New() (*Config, error) {
 	deletionTimeout := flag.Int("dt", 10, "deletion timeout in seconds")
 	auditFile := flag.String("audit-file", "", "path to the audit log file")
 	auditURL := flag.String("audit-url", "", "url for audit log")
+	secured := flag.Bool("s", false, "enable https in service")
 	if err := flag.CommandLine.Parse(os.Args[1:]); err != nil {
 		return nil, err
 	}
@@ -54,9 +56,21 @@ func New() (*Config, error) {
 		DeletionTimeout:        *deletionTimeout,
 		AuditFile:              *auditFile,
 		AuditURL:               *auditURL,
+		Secured:                *secured,
 	}
 	if err := env.Parse(&config); err != nil {
 		return nil, err
+	}
+	if config.Secured && os.Getenv("BASE_URL") == "" {
+		baseURLSet := false
+		flag.CommandLine.Visit(func(f *flag.Flag) {
+			if f.Name == "b" {
+				baseURLSet = true
+			}
+		})
+		if !baseURLSet {
+			config.BasicShortenAddress = "https://localhost:8080"
+		}
 	}
 
 	for _, setting := range []struct {
