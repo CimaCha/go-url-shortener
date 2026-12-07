@@ -9,6 +9,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/CimaCha/go-url-shortener/internal/audit"
@@ -66,6 +68,9 @@ func printBuildInfo(w io.Writer) {
 
 func run(log zap.Logger) error {
 	ctx := context.Background()
+	shutdownCtx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT)
+	defer stop()
+
 	cfg, err := config.New()
 	if err != nil {
 		log.Error("cannot parse config")
@@ -150,23 +155,49 @@ func run(log zap.Logger) error {
 		userURLsHandler,
 		deleteURLsHandler)
 
+	server := &http.Server{Addr: cfg.Address, Handler: router}
+	serve := server.ListenAndServe
 	if cfg.Secured {
 		certificate, certErr := cert.GenerateCert()
 		if certErr != nil {
 			return certErr
 		}
-		server := &http.Server{
-			Addr:      cfg.Address,
-			Handler:   router,
-			TLSConfig: &tls.Config{Certificates: []tls.Certificate{certificate}},
-		}
-		err = server.ListenAndServeTLS("", "")
-	} else {
-		err = http.ListenAndServe(cfg.Address, router)
+		server.TLSConfig = &tls.Config{Certificates: []tls.Certificate{certificate}}
+		serve = func() error { return server.ListenAndServeTLS("", "") }
 	}
-	if err != nil {
+
+	if err := serveUntilShutdown(shutdownCtx, server, serve); err != nil {
 		log.Error("HTTP server stopped", zap.Error(err))
 		return err
 	}
 	return nil
+}
+
+func serveUntilShutdown(ctx context.Context, server *http.Server, serve func() error) error {
+	select {
+	case <-ctx.Done():
+		return nil
+	default:
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- serve() }()
+
+	var serveErr error
+	serveReturned := false
+	select {
+	case serveErr = <-done:
+		serveReturned = true
+	case <-ctx.Done():
+	}
+
+	// Requests and their writes must finish before run closes the queues and storage.
+	shutdownErr := server.Shutdown(context.Background())
+	if !serveReturned {
+		serveErr = <-done
+	}
+	if errors.Is(serveErr, http.ErrServerClosed) {
+		serveErr = nil
+	}
+	return errors.Join(serveErr, shutdownErr)
 }
