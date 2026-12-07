@@ -4,6 +4,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -74,7 +75,11 @@ func isolateConfig(t *testing.T, args []string) {
 	flag.CommandLine = flag.NewFlagSet(t.Name(), flag.ContinueOnError)
 	flag.CommandLine.SetOutput(io.Discard)
 	os.Args = append([]string{"shortener"}, args...)
-	for _, name := range []string{"SERVER_ADDRESS", "BASE_URL", "FILE_STORAGE_PATH", "DATABASE_DSN", "SECRET_KEY", "MAX_SHORTEN_ATTEMPTS", "DELETE_BATCH_CONCURRENCY", "DELETE_BATCH_SIZE", "DELETION_TIMEOUT", "ENABLE_HTTPS"} {
+	for _, name := range []string{
+		"SERVER_ADDRESS", "BASE_URL", "FILE_STORAGE_PATH", "DATABASE_DSN", "SECRET_KEY",
+		"MAX_SHORTEN_ATTEMPTS", "DELETE_BATCH_CONCURRENCY", "DELETE_BATCH_SIZE",
+		"DELETION_TIMEOUT", "AUDIT_FILE", "AUDIT_URL", "ENABLE_HTTPS", "CONFIG",
+	} {
 		t.Setenv(name, "")
 	}
 }
@@ -119,7 +124,7 @@ func TestNumericConfig(t *testing.T) {
 		defaultValue int
 	}{
 		{"-m", "MAX_SHORTEN_ATTEMPTS", func(c *Config) int { return c.MaxShortURLsAttempts }, 5},
-		{"-c", "DELETE_BATCH_CONCURRENCY", func(c *Config) int { return c.DeleteBatchConcurrency }, 10},
+		{"-dbc", "DELETE_BATCH_CONCURRENCY", func(c *Config) int { return c.DeleteBatchConcurrency }, 10},
 		{"-db", "DELETE_BATCH_SIZE", func(c *Config) int { return c.DeleteBatchSize }, 100},
 		{"-dt", "DELETION_TIMEOUT", func(c *Config) int { return c.DeletionTimeout }, 10},
 	} {
@@ -175,4 +180,110 @@ func TestAuditURLConfig(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, "http://env.example/audit", cfg.AuditURL)
+}
+
+func TestConfigFile(t *testing.T) {
+	path := writeConfig(t, `{
+		"server_address": "localhost:9000",
+		"base_url": "https://short.example",
+		"file_storage_path": "/tmp/urls",
+		"database_dsn": "postgres://db/urls",
+		"secret_key": "test-key",
+		"max_shorten_attempts": 7,
+		"delete_batch_concurrency": 3,
+		"delete_batch_size": 20,
+		"deletion_timeout": 4,
+		"audit_file": "/tmp/audit",
+		"audit_url": "https://audit.example",
+		"enable_https": true
+	}`)
+	want := &Config{
+		Address: "localhost:9000", BasicShortenAddress: "https://short.example",
+		FilePath: "/tmp/urls", DatabaseURL: "postgres://db/urls", SecretKey: "test-key",
+		MaxShortURLsAttempts: 7, DeleteBatchConcurrency: 3, DeleteBatchSize: 20, DeletionTimeout: 4,
+		AuditFile: "/tmp/audit", AuditURL: "https://audit.example", Secured: true, ConfigFile: path,
+	}
+
+	for _, source := range []string{"-c", "-config", "CONFIG"} {
+		t.Run(source, func(t *testing.T) {
+			if source == "CONFIG" {
+				isolateConfig(t, []string{"-c", filepath.Join(t.TempDir(), "missing.json")})
+				t.Setenv(source, path)
+			} else {
+				isolateConfig(t, []string{source, path})
+			}
+			cfg, err := New()
+			require.NoError(t, err)
+			require.Equal(t, want, cfg)
+		})
+	}
+}
+
+func TestConfigFileOverrides(t *testing.T) {
+	path := writeConfig(t, `{
+		"server_address": "file:9000",
+		"base_url": "https://file.example",
+		"database_dsn": "postgres://db/urls",
+		"max_shorten_attempts": 0,
+		"enable_https": true
+	}`)
+	isolateConfig(t, []string{"-c", path, "-a", "cli:9000", "-d=", "-m", "5", "-s=false"})
+	t.Setenv("SERVER_ADDRESS", "env:9000")
+
+	cfg, err := New()
+	require.NoError(t, err)
+	require.Equal(t, "env:9000", cfg.Address)
+	require.Equal(t, "https://file.example", cfg.BasicShortenAddress)
+	require.Empty(t, cfg.DatabaseURL)
+	require.Equal(t, 5, cfg.MaxShortURLsAttempts)
+	require.False(t, cfg.Secured)
+	require.Equal(t, 10, cfg.DeleteBatchConcurrency)
+}
+
+func TestConfigFileHTTPSBaseURL(t *testing.T) {
+	for _, tt := range []struct {
+		name, json, want string
+	}{
+		{"omitted", `{"enable_https": true}`, "https://localhost:8080"},
+		{"explicit default HTTP address", `{"enable_https": true, "base_url": "http://localhost:8080"}`, "http://localhost:8080"},
+		{"explicit empty address", `{"enable_https": true, "base_url": ""}`, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateConfig(t, []string{"-c", writeConfig(t, tt.json)})
+			cfg, err := New()
+			require.NoError(t, err)
+			require.Equal(t, tt.want, cfg.BasicShortenAddress)
+		})
+	}
+}
+
+func TestConfigFileErrors(t *testing.T) {
+	t.Run("missing file", func(t *testing.T) {
+		isolateConfig(t, []string{"-c", filepath.Join(t.TempDir(), "missing.json")})
+		cfg, err := New()
+		require.ErrorIs(t, err, os.ErrNotExist)
+		require.Nil(t, cfg)
+	})
+	for _, tt := range []struct {
+		name, json, wantError string
+	}{
+		{"invalid JSON", `{"server_address":`, "parse config file"},
+		{"wrong type", `{"enable_https": "true"}`, "parse config file"},
+		{"null instead of object", `null`, "expected JSON object"},
+		{"invalid value", `{"delete_batch_size": 0}`, "DELETE_BATCH_SIZE must be positive"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateConfig(t, []string{"-c", writeConfig(t, tt.json)})
+			cfg, err := New()
+			require.ErrorContains(t, err, tt.wantError)
+			require.Nil(t, cfg)
+		})
+	}
+}
+
+func writeConfig(t *testing.T, data string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.WriteFile(path, []byte(data), 0600))
+	return path
 }
