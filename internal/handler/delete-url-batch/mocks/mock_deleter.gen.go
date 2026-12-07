@@ -42,13 +42,15 @@ func (m *MockDeleter) EXPECT() *MockDeleterMockRecorder {
 }
 
 // ProcessDeleteTasks mocks base method.
-func (m *MockDeleter) ProcessDeleteTasks(onError func(error), batchSize int, timeout time.Duration, inputs ...<-chan service.DeleteTask) {
+func (m *MockDeleter) ProcessDeleteTasks(onError func(error), batchSize int, timeout time.Duration, inputs ...<-chan service.DeleteTask) error {
 	m.ctrl.T.Helper()
 	varargs := []any{onError, batchSize, timeout}
 	for _, a := range inputs {
 		varargs = append(varargs, a)
 	}
-	m.ctrl.Call(m, "ProcessDeleteTasks", varargs...)
+	ret := m.ctrl.Call(m, "ProcessDeleteTasks", varargs...)
+	ret0, _ := ret[0].(error)
+	return ret0
 }
 
 // ProcessDeleteTasks indicates an expected call of ProcessDeleteTasks.

@@ -261,26 +261,38 @@ type DeleteTask struct {
 	UserID  string
 }
 
-// ProcessDeleteTasks batches queued deletions by user and reports failures to onError.
-func (s Service) ProcessDeleteTasks(onError func(error), batchSize int, timeout time.Duration, inputs ...<-chan DeleteTask) {
+// ProcessDeleteTasks reports each failed batch and returns the first unrecovered error.
+func (s Service) ProcessDeleteTasks(onError func(error), batchSize int, timeout time.Duration, inputs ...<-chan DeleteTask) error {
 	if batchSize <= 0 || timeout <= 0 {
-		onError(fmt.Errorf("delete batch size and timeout must be positive"))
-		return
+		err := errors.New("delete batch size and timeout must be positive")
+		onError(err)
+		return err
 	}
-	s.processDeleteTasks(batchSize, timeout, onError, inputs...)
+	return s.processDeleteTasks(batchSize, timeout, onError, inputs...)
 }
 
-func (s Service) processDeleteTasks(batchSize int, interval time.Duration, onError func(error), inputs ...<-chan DeleteTask) {
+func (s Service) processDeleteTasks(batchSize int, interval time.Duration, onError func(error), inputs ...<-chan DeleteTask) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	tasks := fanIn(inputs...)
-	// ponytail: in-memory buffer; use a durable queue if tasks must survive restarts.
 	groups := make(map[string]DeleteTask)
 	count := 0
+	var firstErr error
 	flush := func() {
 		for _, group := range groups {
-			if err := s.DeleteBatch(group.Context, group.URLs, group.UserID); err != nil {
+			// Deletion is idempotent, so an uncertain write can be retried once.
+			var err error
+			for range 2 {
+				err = s.DeleteBatch(group.Context, group.URLs, group.UserID)
+				if err == nil {
+					break
+				}
+			}
+			if err != nil {
 				onError(err)
+				if firstErr == nil {
+					firstErr = err
+				}
 			}
 		}
 		clear(groups)
@@ -291,7 +303,7 @@ func (s Service) processDeleteTasks(batchSize int, interval time.Duration, onErr
 		case task, ok := <-tasks:
 			if !ok {
 				flush()
-				return
+				return firstErr
 			}
 			for _, url := range task.URLs {
 				group, exists := groups[task.UserID]

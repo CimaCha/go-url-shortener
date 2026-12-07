@@ -16,32 +16,31 @@ import (
 
 // Deleter consumes queued URL deletion tasks.
 type Deleter interface {
-	ProcessDeleteTasks(onError func(error), batchSize int, timeout time.Duration, inputs ...<-chan service.DeleteTask)
+	ProcessDeleteTasks(onError func(error), batchSize int, timeout time.Duration, inputs ...<-chan service.DeleteTask) error
 }
 
 // Handler queues deletion requests for asynchronous processing.
 type Handler struct {
 	log  zap.Logger
 	jobs chan service.DeleteTask
-	done chan struct{}
+	done chan error
 }
 
 // NewAPIDeleteBatchHandler starts a worker for DELETE /api/user/urls.
 func NewAPIDeleteBatchHandler(log zap.Logger, deleter Deleter, batchSize int, timeout time.Duration) Handler {
-	h := Handler{log: log, jobs: make(chan service.DeleteTask, 100), done: make(chan struct{})}
+	h := Handler{log: log, jobs: make(chan service.DeleteTask, 100), done: make(chan error, 1)}
 	go func() {
-		defer close(h.done)
-		deleter.ProcessDeleteTasks(func(err error) {
+		h.done <- deleter.ProcessDeleteTasks(func(err error) {
 			h.log.Error("can't delete URL", zap.Error(err))
 		}, batchSize, timeout, h.jobs)
 	}()
 	return h
 }
 
-// Close drains the deletion queue and waits for the worker to stop.
-func (h Handler) Close() {
+// Close drains the deletion queue and reports any unrecovered deletion error.
+func (h Handler) Close() error {
 	close(h.jobs)
-	<-h.done
+	return <-h.done
 }
 
 // ServeHTTP accepts a JSON array of short URLs and responds with status 202.

@@ -66,9 +66,8 @@ func printBuildInfo(w io.Writer) {
 	}
 }
 
-func run(log zap.Logger) error {
-	ctx := context.Background()
-	shutdownCtx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT)
+func run(log zap.Logger) (runErr error) {
+	shutdownCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT)
 	defer stop()
 
 	cfg, err := config.New()
@@ -86,7 +85,10 @@ func run(log zap.Logger) error {
 
 	switch {
 	case cfg.DatabaseURL != "":
-		dbStorage, err := databasestorage.NewDatabaseStorage(ctx, cfg.DatabaseURL)
+		dbStorage, err := databasestorage.NewDatabaseStorage(shutdownCtx, cfg.DatabaseURL)
+		if errors.Is(err, context.Canceled) && shutdownCtx.Err() != nil {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -115,7 +117,11 @@ func run(log zap.Logger) error {
 	apiShortenBatchHandler := apishortenbatch.NewAPIShortenBatchHandler(*log.With(zap.String("handler", "api shorten batch")), urlService, cfg.BasicShortenAddress)
 	userURLsHandler := userurls.NewHandler(*log.With(zap.String("handler", "get user URLs")), urlService, cfg.BasicShortenAddress)
 	deleteURLsHandler := apideletebatch.NewAPIDeleteBatchHandler(*log.With(zap.String("handler", "delete URLs")), urlService, cfg.DeleteBatchSize, time.Duration(cfg.DeletionTimeout)*time.Second)
-	defer deleteURLsHandler.Close()
+	defer func() {
+		if err := deleteURLsHandler.Close(); err != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("drain URL deletions: %w", err))
+		}
+	}()
 
 	jwtBuilder := authentication.NewJWTBuilder([]byte(cfg.SecretKey))
 	userIDParser := authentication.NewUserIDParser([]byte(cfg.SecretKey))

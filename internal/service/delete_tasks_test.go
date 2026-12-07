@@ -114,9 +114,9 @@ func TestProcessDeleteTasksGroupsUsersAndContinuesAfterError(t *testing.T) {
 	storage := mocks.NewMockURLStorage(gomock.NewController(t))
 	type requestValueKey struct{}
 	ctx := context.WithValue(context.Background(), requestValueKey{}, "request-value")
-	storage.EXPECT().GetShortURLData(gomock.Any(), "a").Return(&model.StorageRecord{UserID: "alice"}, nil)
+	storage.EXPECT().GetShortURLData(gomock.Any(), "a").Return(&model.StorageRecord{UserID: "alice"}, nil).Times(2)
 	storage.EXPECT().GetShortURLData(gomock.Any(), "b").Return(&model.StorageRecord{UserID: "bob"}, nil)
-	storage.EXPECT().DeleteURLsBatch(gomock.Any(), []string{"a"}, "alice").Return(errStorage)
+	storage.EXPECT().DeleteURLsBatch(gomock.Any(), []string{"a"}, "alice").Return(errStorage).Times(2)
 	storage.EXPECT().DeleteURLsBatch(gomock.Any(), []string{"b"}, "bob").DoAndReturn(func(got context.Context, urls []string, id string) error {
 		require.Equal(t, "request-value", got.Value(requestValueKey{}))
 		return nil
@@ -126,9 +126,27 @@ func TestProcessDeleteTasksGroupsUsersAndContinuesAfterError(t *testing.T) {
 	jobs <- DeleteTask{Context: ctx, URLs: []string{"b"}, UserID: "bob"}
 	close(jobs)
 	var errors []error
-	newTestService(t, storage, 5, 10).processDeleteTasks(2, time.Hour, func(err error) { errors = append(errors, err) }, jobs)
+	err := newTestService(t, storage, 5, 10).processDeleteTasks(2, time.Hour, func(err error) { errors = append(errors, err) }, jobs)
+	require.ErrorIs(t, err, errStorage)
 	require.Len(t, errors, 1)
 	require.ErrorIs(t, errors[0], errStorage)
+}
+
+func TestProcessDeleteTasksRetriesFailedShutdownWrite(t *testing.T) {
+	storage := mocks.NewMockURLStorage(gomock.NewController(t))
+	storage.EXPECT().GetShortURLData(gomock.Any(), "a").Return(&model.StorageRecord{UserID: "alice"}, nil).Times(2)
+	gomock.InOrder(
+		storage.EXPECT().DeleteURLsBatch(gomock.Any(), []string{"a"}, "alice").Return(errStorage),
+		storage.EXPECT().DeleteURLsBatch(gomock.Any(), []string{"a"}, "alice").Return(nil),
+	)
+	jobs := make(chan DeleteTask, 1)
+	jobs <- DeleteTask{Context: t.Context(), URLs: []string{"a"}, UserID: "alice"}
+	close(jobs)
+
+	err := newTestService(t, storage, 5, 1).ProcessDeleteTasks(func(err error) {
+		t.Errorf("recovered write was reported as failed: %v", err)
+	}, 2, time.Hour, jobs)
+	require.NoError(t, err)
 }
 
 func TestFanIn(t *testing.T) {
