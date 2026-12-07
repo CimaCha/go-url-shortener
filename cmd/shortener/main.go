@@ -191,7 +191,6 @@ func serveUntilShutdown(ctx context.Context, server *http.Server, serve func() e
 	case <-ctx.Done():
 	}
 
-	// Requests and their writes must finish before run closes the queues and storage.
 	shutdownErr := server.Shutdown(context.Background())
 	if !serveReturned {
 		serveErr = <-done
