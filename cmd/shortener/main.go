@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/CimaCha/go-url-shortener/internal/audit"
 	"github.com/CimaCha/go-url-shortener/internal/authentication"
+	"github.com/CimaCha/go-url-shortener/internal/cert"
 	"github.com/CimaCha/go-url-shortener/internal/config"
 	apideletebatch "github.com/CimaCha/go-url-shortener/internal/handler/delete-url-batch"
 	userurls "github.com/CimaCha/go-url-shortener/internal/handler/get-api-user-urls"
@@ -148,7 +150,20 @@ func run(log zap.Logger) error {
 		userURLsHandler,
 		deleteURLsHandler)
 
-	err = http.ListenAndServe(cfg.Address, router)
+	if cfg.Secured {
+		certificate, certErr := cert.GenerateCert()
+		if certErr != nil {
+			return certErr
+		}
+		server := &http.Server{
+			Addr:      cfg.Address,
+			Handler:   router,
+			TLSConfig: &tls.Config{Certificates: []tls.Certificate{certificate}},
+		}
+		err = server.ListenAndServeTLS("", "")
+	} else {
+		err = http.ListenAndServe(cfg.Address, router)
+	}
 	if err != nil {
 		log.Error("HTTP server stopped", zap.Error(err))
 		return err

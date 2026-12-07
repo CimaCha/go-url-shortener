@@ -59,7 +59,9 @@ func ExampleNew_singleURL() {
 	defer closeRouter()
 
 	plain := exampleRequest(r, http.MethodPost, "/", "text/plain", "https://example.com/plain", nil)
-	cookie := plain.Result().Cookies()[0] // Reuse this cookie for requests by the same user.
+	response := plain.Result()
+	defer response.Body.Close()
+	cookie := response.Cookies()[0] // Reuse this cookie for requests by the same user.
 	shortURL := plain.Body.String()
 	fmt.Println("POST /:", plain.Code, strings.HasPrefix(shortURL, "http://short/"))
 
@@ -97,7 +99,9 @@ func ExampleNew_batchAndDelete() {
 
 	batch := exampleRequest(r, http.MethodPost, "/api/shorten/batch", "application/json",
 		`[{"correlation_id":"first","original_url":"https://example.com/first"}]`, nil)
-	cookie := batch.Result().Cookies()[0]
+	response := batch.Result()
+	defer response.Body.Close()
+	cookie := response.Cookies()[0]
 	var shortened model.ShortenBatchResponse
 	if err := json.Unmarshal(batch.Body.Bytes(), &shortened); err != nil {
 		panic(err)
