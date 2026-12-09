@@ -5,7 +5,9 @@ import (
 	"flag"
 	"fmt"
 	"math"
+	"math/big"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/caarlos0/env/v11"
@@ -24,7 +26,7 @@ type Config struct {
 	DeletionTimeout        int    `env:"DELETION_TIMEOUT" json:"deletion_timeout,omitempty"`
 	AuditFile              string `env:"AUDIT_FILE" json:"audit_file,omitempty"`
 	AuditURL               string `env:"AUDIT_URL" json:"audit_url,omitempty"`
-	Secured                bool   `env:"ENABLE_HTTPS" json:"enable_https,omitempty"`
+	EnableHTTPS            bool   `env:"ENABLE_HTTPS" json:"enable_https,omitempty"`
 	ConfigFile             string `json:"-"`
 }
 
@@ -32,6 +34,7 @@ type Config struct {
 func New() (*Config, error) {
 	var config Config
 	var configFile string
+	var legacyConcurrency *int64
 	flag.StringVar(&config.Address, "a", "localhost:8080", "address of service")
 	flag.StringVar(&config.BasicShortenAddress, "b", "http://localhost:8080", "basic address for short url")
 	flag.StringVar(&config.FilePath, "f", "", "path to the storage file")
@@ -43,9 +46,21 @@ func New() (*Config, error) {
 	flag.IntVar(&config.DeletionTimeout, "dt", 10, "deletion timeout in seconds")
 	flag.StringVar(&config.AuditFile, "audit-file", "", "path to the audit log file")
 	flag.StringVar(&config.AuditURL, "audit-url", "", "url for audit log")
-	flag.BoolVar(&config.Secured, "s", false, "enable https in service")
+	flag.BoolVar(&config.EnableHTTPS, "s", false, "enable https in service")
 	flag.StringVar(&configFile, "config", "", "path to config file")
-	flag.StringVar(&configFile, "c", "", "path to config file")
+	flag.Func("c", "config file path (use -config for numeric filenames); a legacy integer sets delete batch concurrency, use -dbc flag instead", func(value string) error {
+		// Check the entire argument before testing whether it fits in an int.
+		if _, numeric := new(big.Int).SetString(value, 0); !numeric {
+			configFile = value
+			return nil
+		}
+		concurrency, err := strconv.ParseInt(value, 0, strconv.IntSize)
+		if err != nil {
+			return err
+		}
+		legacyConcurrency = &concurrency
+		return nil
+	})
 
 	defaults := config
 	if err := flag.CommandLine.Parse(os.Args[1:]); err != nil {
@@ -54,7 +69,9 @@ func New() (*Config, error) {
 
 	flagValues := make(map[string]string)
 	flag.CommandLine.Visit(func(f *flag.Flag) {
-		flagValues[f.Name] = f.Value.String()
+		if f.Name != "c" && f.Name != "config" {
+			flagValues[f.Name] = f.Value.String()
+		}
 	})
 	_, baseURLFlagSet := flagValues["b"]
 
@@ -78,11 +95,18 @@ func New() (*Config, error) {
 	}
 	config.ConfigFile = path
 
+	if legacyConcurrency != nil {
+		fmt.Fprintf(flag.CommandLine.Output(), "warning: numeric -c is deprecated; use -dbc %d instead\n", *legacyConcurrency)
+		if _, set := flagValues["dbc"]; !set {
+			config.DeleteBatchConcurrency = int(*legacyConcurrency)
+		}
+	}
+
 	if err := env.Parse(&config); err != nil {
 		return nil, err
 	}
 
-	if config.Secured && !baseURLFileSet && !baseURLFlagSet && os.Getenv("BASE_URL") == "" {
+	if config.EnableHTTPS && !baseURLFileSet && !baseURLFlagSet && os.Getenv("BASE_URL") == "" {
 		config.BasicShortenAddress = "https://localhost:8080"
 	}
 

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"flag"
 	"io"
 	"os"
@@ -111,7 +112,7 @@ func TestHTTPSConfig(t *testing.T) {
 
 			cfg, err := New()
 			require.NoError(t, err)
-			require.Equal(t, tt.wantSecured, cfg.Secured)
+			require.Equal(t, tt.wantSecured, cfg.EnableHTTPS)
 			require.Equal(t, tt.wantBaseURL, cfg.BasicShortenAddress)
 		})
 	}
@@ -182,6 +183,58 @@ func TestAuditURLConfig(t *testing.T) {
 	require.Equal(t, "http://env.example/audit", cfg.AuditURL)
 }
 
+func TestConfigShortFlagCompatibility(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, path := range []string{"10", "settings.json", "999999999999999999999999.json"} {
+		require.NoError(t, os.WriteFile(path, []byte(`{"delete_batch_concurrency": 3}`), 0600))
+	}
+
+	for _, tt := range []struct {
+		name        string
+		args        []string
+		env         string
+		want        int
+		path        string
+		replacement string
+		wantError   string
+	}{
+		{name: "legacy value even when numeric file exists", args: []string{"-c", "10"}, want: 10, replacement: "-dbc 10"},
+		{name: "legacy value in equals form", args: []string{"-c=7"}, want: 7, replacement: "-dbc 7"},
+		{name: "legacy integer syntax", args: []string{"-c", "0x10"}, want: 16, replacement: "-dbc 16"},
+		{name: "JSON path", args: []string{"-c", "settings.json"}, want: 3, path: "settings.json"},
+		{name: "filename with a long numeric prefix", args: []string{"-c", "999999999999999999999999.json"}, want: 3, path: "999999999999999999999999.json"},
+		{name: "numeric filename with long flag", args: []string{"-config", "10"}, want: 3, path: "10"},
+		{name: "numeric filename with path prefix", args: []string{"-c", "./10"}, want: 3, path: "./10"},
+		{name: "legacy value overrides JSON", args: []string{"-c", "7", "-config", "settings.json"}, want: 7, path: "settings.json", replacement: "-dbc 7"},
+		{name: "new flag wins regardless of order", args: []string{"-dbc", "20", "-c", "7", "-config", "settings.json"}, want: 20, path: "settings.json", replacement: "-dbc 7"},
+		{name: "environment overrides flags", args: []string{"-c", "7", "-dbc", "20"}, env: "30", want: 30, replacement: "-dbc 7"},
+		{name: "legacy zero fails validation", args: []string{"-c", "0"}, wantError: "DELETE_BATCH_CONCURRENCY must be positive"},
+		{name: "legacy negative fails validation", args: []string{"-c=-1"}, wantError: "DELETE_BATCH_CONCURRENCY must be positive"},
+		{name: "legacy overflow fails validation", args: []string{"-c", "999999999999999999999999"}, wantError: "value out of range"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateConfig(t, tt.args)
+			t.Setenv("DELETE_BATCH_CONCURRENCY", tt.env)
+			var output bytes.Buffer
+			flag.CommandLine.SetOutput(&output)
+
+			cfg, err := New()
+			if tt.wantError != "" {
+				require.ErrorContains(t, err, tt.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, cfg.DeleteBatchConcurrency)
+			require.Equal(t, tt.path, cfg.ConfigFile)
+			if tt.replacement != "" {
+				require.Contains(t, output.String(), tt.replacement)
+			} else {
+				require.Empty(t, output.String())
+			}
+		})
+	}
+}
+
 func TestConfigFile(t *testing.T) {
 	path := writeConfig(t, `{
 		"server_address": "localhost:9000",
@@ -201,7 +254,7 @@ func TestConfigFile(t *testing.T) {
 		Address: "localhost:9000", BasicShortenAddress: "https://short.example",
 		FilePath: "/tmp/urls", DatabaseURL: "postgres://db/urls", SecretKey: "test-key",
 		MaxShortURLsAttempts: 7, DeleteBatchConcurrency: 3, DeleteBatchSize: 20, DeletionTimeout: 4,
-		AuditFile: "/tmp/audit", AuditURL: "https://audit.example", Secured: true, ConfigFile: path,
+		AuditFile: "/tmp/audit", AuditURL: "https://audit.example", EnableHTTPS: true, ConfigFile: path,
 	}
 
 	for _, source := range []string{"-c", "-config", "CONFIG"} {
@@ -236,7 +289,7 @@ func TestConfigFileOverrides(t *testing.T) {
 	require.Equal(t, "https://file.example", cfg.BasicShortenAddress)
 	require.Empty(t, cfg.DatabaseURL)
 	require.Equal(t, 5, cfg.MaxShortURLsAttempts)
-	require.False(t, cfg.Secured)
+	require.False(t, cfg.EnableHTTPS)
 	require.Equal(t, 10, cfg.DeleteBatchConcurrency)
 }
 

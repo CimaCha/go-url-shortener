@@ -37,7 +37,7 @@ func NewAPIDeleteBatchHandler(log zap.Logger, deleter Deleter, batchSize int, ti
 	return h
 }
 
-// Close drains the deletion queue and reports any unrecovered deletion error.
+// Close waits for all accepted deletions to be stored and returns any worker error.
 func (h Handler) Close() error {
 	close(h.jobs)
 	return <-h.done

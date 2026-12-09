@@ -163,7 +163,7 @@ func run(log zap.Logger) (runErr error) {
 
 	server := &http.Server{Addr: cfg.Address, Handler: router}
 	serve := server.ListenAndServe
-	if cfg.Secured {
+	if cfg.EnableHTTPS {
 		certificate, certErr := cert.GenerateCert()
 		if certErr != nil {
 			return certErr
