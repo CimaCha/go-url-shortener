@@ -261,29 +261,37 @@ type DeleteTask struct {
 	UserID  string
 }
 
-// ProcessDeleteTasks batches queued deletions by user and reports failures to onError.
-func (s Service) ProcessDeleteTasks(onError func(error), batchSize int, timeout time.Duration, inputs ...<-chan DeleteTask) {
+// ProcessDeleteTasks retries failed writes and drains accepted tasks before returning.
+func (s Service) ProcessDeleteTasks(onError func(error), batchSize int, timeout time.Duration, inputs ...<-chan DeleteTask) error {
 	if batchSize <= 0 || timeout <= 0 {
-		onError(fmt.Errorf("delete batch size and timeout must be positive"))
-		return
+		err := errors.New("delete batch size and timeout must be positive")
+		onError(err)
+		return err
 	}
 	s.processDeleteTasks(batchSize, timeout, onError, inputs...)
+	return nil
 }
 
 func (s Service) processDeleteTasks(batchSize int, interval time.Duration, onError func(error), inputs ...<-chan DeleteTask) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	tasks := fanIn(inputs...)
-	// ponytail: in-memory buffer; use a durable queue if tasks must survive restarts.
 	groups := make(map[string]DeleteTask)
 	count := 0
 	flush := func() {
-		for _, group := range groups {
-			if err := s.DeleteBatch(group.Context, group.URLs, group.UserID); err != nil {
-				onError(err)
+		// Finish the pending batch before taking more work from the bounded queue.
+		for len(groups) > 0 {
+			for userID, group := range groups {
+				if err := s.DeleteBatch(group.Context, group.URLs, userID); err != nil {
+					onError(err)
+					continue
+				}
+				delete(groups, userID)
+			}
+			if len(groups) > 0 {
+				time.Sleep(time.Second)
 			}
 		}
-		clear(groups)
 		count = 0
 	}
 	for {

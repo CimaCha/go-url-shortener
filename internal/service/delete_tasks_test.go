@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/CimaCha/go-url-shortener/internal/model"
@@ -110,13 +111,20 @@ func TestProcessDeleteTasksFlush(t *testing.T) {
 	}
 }
 
-func TestProcessDeleteTasksGroupsUsersAndContinuesAfterError(t *testing.T) {
+func TestProcessDeleteTasksRetriesOnlyUnsavedGroupsOnShutdown(t *testing.T) {
+	synctest.Test(t, testProcessDeleteTasksRetriesOnlyUnsavedGroupsOnShutdown)
+}
+
+func testProcessDeleteTasksRetriesOnlyUnsavedGroupsOnShutdown(t *testing.T) {
 	storage := mocks.NewMockURLStorage(gomock.NewController(t))
 	type requestValueKey struct{}
 	ctx := context.WithValue(context.Background(), requestValueKey{}, "request-value")
-	storage.EXPECT().GetShortURLData(gomock.Any(), "a").Return(&model.StorageRecord{UserID: "alice"}, nil)
+	storage.EXPECT().GetShortURLData(gomock.Any(), "a").Return(&model.StorageRecord{UserID: "alice"}, nil).Times(3)
 	storage.EXPECT().GetShortURLData(gomock.Any(), "b").Return(&model.StorageRecord{UserID: "bob"}, nil)
-	storage.EXPECT().DeleteURLsBatch(gomock.Any(), []string{"a"}, "alice").Return(errStorage)
+	gomock.InOrder(
+		storage.EXPECT().DeleteURLsBatch(gomock.Any(), []string{"a"}, "alice").Return(errStorage).Times(2),
+		storage.EXPECT().DeleteURLsBatch(gomock.Any(), []string{"a"}, "alice").Return(nil),
+	)
 	storage.EXPECT().DeleteURLsBatch(gomock.Any(), []string{"b"}, "bob").DoAndReturn(func(got context.Context, urls []string, id string) error {
 		require.Equal(t, "request-value", got.Value(requestValueKey{}))
 		return nil
@@ -126,9 +134,14 @@ func TestProcessDeleteTasksGroupsUsersAndContinuesAfterError(t *testing.T) {
 	jobs <- DeleteTask{Context: ctx, URLs: []string{"b"}, UserID: "bob"}
 	close(jobs)
 	var errors []error
-	newTestService(t, storage, 5, 10).processDeleteTasks(2, time.Hour, func(err error) { errors = append(errors, err) }, jobs)
-	require.Len(t, errors, 1)
-	require.ErrorIs(t, errors[0], errStorage)
+	err := newTestService(t, storage, 5, 10).ProcessDeleteTasks(func(err error) {
+		errors = append(errors, err)
+	}, 3, time.Hour, jobs)
+	require.NoError(t, err)
+	require.Len(t, errors, 2)
+	for _, err := range errors {
+		require.ErrorIs(t, err, errStorage)
+	}
 }
 
 func TestFanIn(t *testing.T) {

@@ -48,7 +48,9 @@ func TestAuthMiddlewareCreatesUserCookie(t *testing.T) {
 
 			require.Equal(t, http.StatusNoContent, response.Code)
 			require.NotEmpty(t, gotUserID)
-			cookies := response.Result().Cookies()
+			result := response.Result()
+			defer result.Body.Close()
+			cookies := result.Cookies()
 			require.Len(t, cookies, 1)
 			require.Equal(t, "jwt", cookies[0].Name)
 			require.Equal(t, tt.wantSecure, cookies[0].Secure)
@@ -113,7 +115,9 @@ func TestAuthMiddlewareHandlesBuilderError(t *testing.T) {
 	})).ServeHTTP(response, request)
 	require.Equal(t, http.StatusInternalServerError, response.Code)
 	require.False(t, called)
-	require.Empty(t, response.Result().Cookies())
+	result := response.Result()
+	defer result.Body.Close()
+	require.Empty(t, result.Cookies())
 }
 
 func TestGetUserID(t *testing.T) {
