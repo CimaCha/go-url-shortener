@@ -33,13 +33,14 @@ func TestDeleteBatchHandlerRejectsInvalidBody(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			controller := gomock.NewController(t)
 			deleter := mocks.NewMockDeleter(controller)
-			deleter.EXPECT().ProcessDeleteTasks(gomock.Any(), 100, time.Second, gomock.Any()).Do(func(_ func(error), batchSize int, timeout time.Duration, inputs ...<-chan service.DeleteTask) {
+			deleter.EXPECT().ProcessDeleteTasks(gomock.Any(), 100, time.Second, gomock.Any()).DoAndReturn(func(_ func(error), batchSize int, timeout time.Duration, inputs ...<-chan service.DeleteTask) error {
 				for range inputs[0] {
 					t.Error("invalid request was queued")
 				}
+				return nil
 			})
 			handler := NewAPIDeleteBatchHandler(*zap.NewNop(), deleter, 100, time.Second)
-			t.Cleanup(handler.Close)
+			t.Cleanup(func() { require.NoError(t, handler.Close()) })
 			response := httptest.NewRecorder()
 			request := httptest.NewRequest(http.MethodDelete, "/api/user/urls", strings.NewReader(tt.body))
 
@@ -80,7 +81,7 @@ func TestDeleteBatchHandlerHandlesDeletionResult(t *testing.T) {
 			release := make(chan struct{})
 			released := false
 			tasks := make(chan service.DeleteTask, 1)
-			deleter.EXPECT().ProcessDeleteTasks(gomock.Any(), 100, time.Second, gomock.Any()).Do(func(onError func(error), batchSize int, timeout time.Duration, inputs ...<-chan service.DeleteTask) {
+			deleter.EXPECT().ProcessDeleteTasks(gomock.Any(), 100, time.Second, gomock.Any()).DoAndReturn(func(onError func(error), batchSize int, timeout time.Duration, inputs ...<-chan service.DeleteTask) error {
 				for task := range inputs[0] {
 					<-release
 					tasks <- task
@@ -88,6 +89,7 @@ func TestDeleteBatchHandlerHandlesDeletionResult(t *testing.T) {
 						onError(tt.serviceErr)
 					}
 				}
+				return tt.serviceErr
 			})
 			handler := NewAPIDeleteBatchHandler(*zap.New(core), deleter, 100, time.Second)
 			response := httptest.NewRecorder()
@@ -96,7 +98,11 @@ func TestDeleteBatchHandlerHandlesDeletionResult(t *testing.T) {
 				if !released {
 					close(release)
 				}
-				handler.Close()
+				if tt.serviceErr == nil {
+					require.NoError(t, handler.Close())
+				} else {
+					require.ErrorIs(t, handler.Close(), tt.serviceErr)
+				}
 			})
 
 			returned := make(chan struct{})

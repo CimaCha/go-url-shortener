@@ -2,16 +2,20 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/CimaCha/go-url-shortener/internal/audit"
 	"github.com/CimaCha/go-url-shortener/internal/authentication"
+	"github.com/CimaCha/go-url-shortener/internal/cert"
 	"github.com/CimaCha/go-url-shortener/internal/config"
 	apideletebatch "github.com/CimaCha/go-url-shortener/internal/handler/delete-url-batch"
 	userurls "github.com/CimaCha/go-url-shortener/internal/handler/get-api-user-urls"
@@ -62,8 +66,10 @@ func printBuildInfo(w io.Writer) {
 	}
 }
 
-func run(log zap.Logger) error {
-	ctx := context.Background()
+func run(log zap.Logger) (runErr error) {
+	shutdownCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT)
+	defer stop()
+
 	cfg, err := config.New()
 	if err != nil {
 		log.Error("cannot parse config")
@@ -79,7 +85,10 @@ func run(log zap.Logger) error {
 
 	switch {
 	case cfg.DatabaseURL != "":
-		dbStorage, err := databasestorage.NewDatabaseStorage(ctx, cfg.DatabaseURL)
+		dbStorage, err := databasestorage.NewDatabaseStorage(shutdownCtx, cfg.DatabaseURL)
+		if errors.Is(err, context.Canceled) && shutdownCtx.Err() != nil {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -108,7 +117,11 @@ func run(log zap.Logger) error {
 	apiShortenBatchHandler := apishortenbatch.NewAPIShortenBatchHandler(*log.With(zap.String("handler", "api shorten batch")), urlService, cfg.BasicShortenAddress)
 	userURLsHandler := userurls.NewHandler(*log.With(zap.String("handler", "get user URLs")), urlService, cfg.BasicShortenAddress)
 	deleteURLsHandler := apideletebatch.NewAPIDeleteBatchHandler(*log.With(zap.String("handler", "delete URLs")), urlService, cfg.DeleteBatchSize, time.Duration(cfg.DeletionTimeout)*time.Second)
-	defer deleteURLsHandler.Close()
+	defer func() {
+		if err := deleteURLsHandler.Close(); err != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("drain URL deletions: %w", err))
+		}
+	}()
 
 	jwtBuilder := authentication.NewJWTBuilder([]byte(cfg.SecretKey))
 	userIDParser := authentication.NewUserIDParser([]byte(cfg.SecretKey))
@@ -148,10 +161,48 @@ func run(log zap.Logger) error {
 		userURLsHandler,
 		deleteURLsHandler)
 
-	err = http.ListenAndServe(cfg.Address, router)
-	if err != nil {
+	server := &http.Server{Addr: cfg.Address, Handler: router}
+	serve := server.ListenAndServe
+	if cfg.EnableHTTPS {
+		certificate, certErr := cert.GenerateCert()
+		if certErr != nil {
+			return certErr
+		}
+		server.TLSConfig = &tls.Config{Certificates: []tls.Certificate{certificate}}
+		serve = func() error { return server.ListenAndServeTLS("", "") }
+	}
+
+	if err := serveUntilShutdown(shutdownCtx, server, serve); err != nil {
 		log.Error("HTTP server stopped", zap.Error(err))
 		return err
 	}
 	return nil
+}
+
+func serveUntilShutdown(ctx context.Context, server *http.Server, serve func() error) error {
+	select {
+	case <-ctx.Done():
+		return nil
+	default:
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- serve() }()
+
+	var serveErr error
+	serveReturned := false
+	select {
+	case serveErr = <-done:
+		serveReturned = true
+	case <-ctx.Done():
+	}
+
+	shutdownErr := server.Shutdown(context.Background())
+	if !serveReturned {
+		serveErr = <-done
+	}
+	if errors.Is(serveErr, http.ErrServerClosed) {
+		serveErr = nil
+	}
+	return errors.Join(serveErr, shutdownErr)
 }
