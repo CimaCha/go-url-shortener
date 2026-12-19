@@ -34,7 +34,7 @@ func exampleRouter() (http.Handler, func()) {
 		fullurl.NewGetFullURLHandler(log, urls),
 		ping.NewDBConnectionPingHandler(log, ping.PingFunc(func(_ context.Context) error { return nil })),
 		apishortenbatch.NewAPIShortenBatchHandler(log, urls, "http://short"),
-		userurls.NewHandler(log, urls, "http://short"), deleteHandler)
+		userurls.NewHandler(log, urls, "http://short"), deleteHandler, http.NotFoundHandler())
 	return r, func() {
 		deleteHandler.Close()
 		urls.Close()

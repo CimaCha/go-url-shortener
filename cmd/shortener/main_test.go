@@ -47,6 +47,7 @@ func TestHTTPSStartupOnOccupiedPort(t *testing.T) {
 	for _, name := range []string{
 		"SERVER_ADDRESS", "DATABASE_DSN", "FILE_STORAGE_PATH", "AUDIT_FILE", "AUDIT_URL",
 		"MAX_SHORTEN_ATTEMPTS", "DELETE_BATCH_CONCURRENCY", "DELETE_BATCH_SIZE", "DELETION_TIMEOUT", "CONFIG",
+		"TRUSTED_SUBNET",
 	} {
 		t.Setenv(name, "")
 	}

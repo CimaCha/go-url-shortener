@@ -12,7 +12,7 @@ import (
 )
 
 // New assembles the HTTP routes with logging, compression, and authentication middleware.
-func New(log *zap.Logger, jwtBuilder authentication.TokenBuilder, userIDParser authentication.UserIDParser, shortenURLHandler, apiShortenURLHandler, getFullURLHandler, pingHandler, apiShortenBatchHandler, userURLsHandler, deleteURLsHandler http.Handler) http.Handler {
+func New(log *zap.Logger, jwtBuilder authentication.TokenBuilder, userIDParser authentication.UserIDParser, shortenURLHandler, apiShortenURLHandler, getFullURLHandler, pingHandler, apiShortenBatchHandler, userURLsHandler, deleteURLsHandler, internalStatHandler http.Handler) http.Handler {
 	router := chi.NewRouter()
 	router.Use(logger.RequestLogger(log))
 	router.Use(compression.GzipMiddleware(log))
@@ -28,5 +28,6 @@ func New(log *zap.Logger, jwtBuilder authentication.TokenBuilder, userIDParser a
 	router.Method(http.MethodGet, "/api/user/urls", userURLsHandler)
 	router.With(middleware.AllowContentType("application/json")).
 		Method(http.MethodDelete, "/api/user/urls", deleteURLsHandler)
+	router.Method(http.MethodGet, "/api/internal/stats", internalStatHandler)
 	return router
 }
