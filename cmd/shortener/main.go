@@ -18,6 +18,7 @@ import (
 	"github.com/CimaCha/go-url-shortener/internal/cert"
 	"github.com/CimaCha/go-url-shortener/internal/config"
 	apideletebatch "github.com/CimaCha/go-url-shortener/internal/handler/delete-url-batch"
+	internalstats "github.com/CimaCha/go-url-shortener/internal/handler/get-api-internal-stat"
 	userurls "github.com/CimaCha/go-url-shortener/internal/handler/get-api-user-urls"
 	fullurl "github.com/CimaCha/go-url-shortener/internal/handler/get-full-url"
 	getping "github.com/CimaCha/go-url-shortener/internal/handler/get-ping"
@@ -122,6 +123,10 @@ func run(log zap.Logger) (runErr error) {
 			runErr = errors.Join(runErr, fmt.Errorf("drain URL deletions: %w", err))
 		}
 	}()
+	statsHandler, err := internalstats.NewHandler(*log.With(zap.String("handler", "internal stats")), urlService, cfg.TrustedSubnet)
+	if err != nil {
+		return err
+	}
 
 	jwtBuilder := authentication.NewJWTBuilder([]byte(cfg.SecretKey))
 	userIDParser := authentication.NewUserIDParser([]byte(cfg.SecretKey))
@@ -159,7 +164,8 @@ func run(log zap.Logger) (runErr error) {
 		pingHandler,
 		apiShortenBatchHandler,
 		userURLsHandler,
-		deleteURLsHandler)
+		deleteURLsHandler,
+		statsHandler)
 
 	server := &http.Server{Addr: cfg.Address, Handler: router}
 	serve := server.ListenAndServe

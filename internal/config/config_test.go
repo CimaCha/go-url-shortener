@@ -80,6 +80,7 @@ func isolateConfig(t *testing.T, args []string) {
 		"SERVER_ADDRESS", "BASE_URL", "FILE_STORAGE_PATH", "DATABASE_DSN", "SECRET_KEY",
 		"MAX_SHORTEN_ATTEMPTS", "DELETE_BATCH_CONCURRENCY", "DELETE_BATCH_SIZE",
 		"DELETION_TIMEOUT", "AUDIT_FILE", "AUDIT_URL", "ENABLE_HTTPS", "CONFIG",
+		"TRUSTED_SUBNET",
 	} {
 		t.Setenv(name, "")
 	}
@@ -248,6 +249,7 @@ func TestConfigFile(t *testing.T) {
 		"deletion_timeout": 4,
 		"audit_file": "/tmp/audit",
 		"audit_url": "https://audit.example",
+		"trusted_subnet": "192.0.2.0/24",
 		"enable_https": true
 	}`)
 	want := &Config{
@@ -255,6 +257,7 @@ func TestConfigFile(t *testing.T) {
 		FilePath: "/tmp/urls", DatabaseURL: "postgres://db/urls", SecretKey: "test-key",
 		MaxShortURLsAttempts: 7, DeleteBatchConcurrency: 3, DeleteBatchSize: 20, DeletionTimeout: 4,
 		AuditFile: "/tmp/audit", AuditURL: "https://audit.example", EnableHTTPS: true, ConfigFile: path,
+		TrustedSubnet: "192.0.2.0/24",
 	}
 
 	for _, source := range []string{"-c", "-config", "CONFIG"} {
@@ -268,6 +271,24 @@ func TestConfigFile(t *testing.T) {
 			cfg, err := New()
 			require.NoError(t, err)
 			require.Equal(t, want, cfg)
+		})
+	}
+}
+
+func TestTrustedSubnetSources(t *testing.T) {
+	path := writeConfig(t, `{"trusted_subnet":"192.0.2.0/24"}`)
+	for _, tt := range []struct {
+		name, env, want string
+	}{
+		{"flag overrides file", "", "198.51.100.0/24"},
+		{"environment overrides flag", "203.0.113.0/24", "203.0.113.0/24"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateConfig(t, []string{"-config", path, "-t", "198.51.100.0/24"})
+			t.Setenv("TRUSTED_SUBNET", tt.env)
+			cfg, err := New()
+			require.NoError(t, err)
+			require.Equal(t, tt.want, cfg.TrustedSubnet)
 		})
 	}
 }

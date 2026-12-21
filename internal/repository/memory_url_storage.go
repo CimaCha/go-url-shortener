@@ -165,6 +165,12 @@ func (s *MemoryURLStorage) DeleteURLsBatch(_ context.Context, shortURLs []string
 	return nil
 }
 
+func (s *MemoryURLStorage) GetInternalStat(_ context.Context) (*model.InternalStats, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &model.InternalStats{Users: len(s.userMap), URLs: len(s.urls)}, nil
+}
+
 func arrangeMap(oldMap map[string]URLData) map[string]string {
 	newMap := make(map[string]string)
 	for k, v := range oldMap {

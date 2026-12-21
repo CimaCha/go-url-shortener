@@ -70,6 +70,21 @@ func (mr *MockURLStorageMockRecorder) FindFullURL(ctx, shortURL any) *gomock.Cal
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindFullURL", reflect.TypeOf((*MockURLStorage)(nil).FindFullURL), ctx, shortURL)
 }
 
+// GetInternalStat mocks base method.
+func (m *MockURLStorage) GetInternalStat(ctx context.Context) (*model.InternalStats, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetInternalStat", ctx)
+	ret0, _ := ret[0].(*model.InternalStats)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetInternalStat indicates an expected call of GetInternalStat.
+func (mr *MockURLStorageMockRecorder) GetInternalStat(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetInternalStat", reflect.TypeOf((*MockURLStorage)(nil).GetInternalStat), ctx)
+}
+
 // GetShortURLData mocks base method.
 func (m *MockURLStorage) GetShortURLData(ctx context.Context, shortURL string) (*model.StorageRecord, error) {
 	m.ctrl.T.Helper()

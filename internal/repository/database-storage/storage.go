@@ -173,3 +173,13 @@ func (s Storage) DeleteURLsBatch(ctx context.Context, shortURLs []string, userID
 	_, err := s.Pool.Exec(ctx, "UPDATE urls SET deleted_flag = true WHERE short_url = ANY($1) AND user_id = $2", shortURLs, userID)
 	return err
 }
+
+func (s Storage) GetInternalStat(ctx context.Context) (*model.InternalStats, error) {
+	internalStat := new(model.InternalStats)
+	err := s.Pool.QueryRow(ctx, "SELECT COUNT(*), COUNT(DISTINCT user_id) FROM urls").
+		Scan(&internalStat.URLs, &internalStat.Users)
+	if err != nil {
+		return nil, err
+	}
+	return internalStat, nil
+}

@@ -70,6 +70,24 @@ func TestStorage(t *testing.T) {
 			},
 		},
 		{
+			name: "counts URLs and distinct owners",
+			run: func(t *testing.T, ctx context.Context, storage *Storage) {
+				stats, err := storage.GetInternalStat(ctx)
+				require.NoError(t, err)
+				require.Equal(t, &model.InternalStats{}, stats)
+
+				for _, record := range []struct{ id, owner string }{
+					{"first", "alice"}, {"second", "alice"}, {"third", "bob"},
+				} {
+					_, err := storage.SaveShortURL(ctx, record.id, "https://example.com/"+record.id, record.owner)
+					require.NoError(t, err)
+				}
+				stats, err = storage.GetInternalStat(ctx)
+				require.NoError(t, err)
+				require.Equal(t, &model.InternalStats{URLs: 3, Users: 2}, stats)
+			},
+		},
+		{
 			name: "maps not found error",
 			run: func(t *testing.T, ctx context.Context, storage *Storage) {
 				_, err := storage.FindFullURL(ctx, "missing")

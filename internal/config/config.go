@@ -28,6 +28,7 @@ type Config struct {
 	AuditURL               string `env:"AUDIT_URL" json:"audit_url,omitempty"`
 	EnableHTTPS            bool   `env:"ENABLE_HTTPS" json:"enable_https,omitempty"`
 	ConfigFile             string `json:"-"`
+	TrustedSubnet          string `env:"TRUSTED_SUBNET" json:"trusted_subnet,omitempty"`
 }
 
 // New parses configuration and rejects invalid batch and timeout settings.
@@ -48,8 +49,9 @@ func New() (*Config, error) {
 	flag.StringVar(&config.AuditURL, "audit-url", "", "url for audit log")
 	flag.BoolVar(&config.EnableHTTPS, "s", false, "enable https in service")
 	flag.StringVar(&configFile, "config", "", "path to config file")
+	flag.StringVar(&config.TrustedSubnet, "t", "", "trusted subnet in CIDR notation")
 	flag.Func("c", "config file path (use -config for numeric filenames); a legacy integer sets delete batch concurrency, use -dbc flag instead", func(value string) error {
-		// Check the entire argument before testing whether it fits in an int.
+
 		if _, numeric := new(big.Int).SetString(value, 0); !numeric {
 			configFile = value
 			return nil

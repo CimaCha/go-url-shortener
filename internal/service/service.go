@@ -319,6 +319,10 @@ func (s Service) processDeleteTasks(batchSize int, interval time.Duration, onErr
 	}
 }
 
+func (s Service) GetInternalStat(ctx context.Context) (*model.InternalStats, error) {
+	return s.storage.GetInternalStat(ctx)
+}
+
 func fanIn(inputs ...<-chan DeleteTask) <-chan DeleteTask {
 	output := make(chan DeleteTask)
 	var wg sync.WaitGroup
