@@ -53,19 +53,23 @@ func AuditMiddleware(log *zap.Logger, producer Producer, action Action) func(htt
 			if action == Follow {
 				url = response.Header().Get("Location")
 			}
-			if url == "" {
-				log.Error("audit URL missing", zap.String("action", string(action)))
-				return
-			}
-			exposure := Exposure{
-				Timestamp: time.Now().UnixMilli(),
-				Action:    action,
-				UserID:    authentication.UserID(request.Context()),
-				URL:       url,
-			}
-			producer.enqueue(auditEvent{exposure: exposure, log: log})
+			producer.Record(request.Context(), log, action, url)
 		})
 	}
+}
+
+// Record enqueues an audit event for a successful operation.
+func (e Producer) Record(ctx context.Context, log *zap.Logger, action Action, url string) {
+	if url == "" {
+		log.Error("audit URL missing", zap.String("action", string(action)))
+		return
+	}
+	e.enqueue(auditEvent{log: log, exposure: Exposure{
+		Timestamp: time.Now().UnixMilli(),
+		Action:    action,
+		UserID:    authentication.UserID(ctx),
+		URL:       url,
+	}})
 }
 
 func (e Producer) enqueue(event auditEvent) {

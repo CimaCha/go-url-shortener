@@ -33,12 +33,7 @@ func AuthMiddleware(log *zap.Logger, jwtBuilder TokenBuilder, userIDParser UserI
 			jwtCookie, err := request.Cookie("jwt")
 			if errors.Is(err, http.ErrNoCookie) {
 				log.Info("user need auth")
-				id, err := generateUserID()
-				if err != nil {
-					http.Error(writer, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-					return
-				}
-				jwtString, err := jwtBuilder.BuildJWTString(id, TokenExp)
+				id, jwtString, err := issueToken(jwtBuilder)
 				if err != nil {
 					http.Error(writer, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 					return
@@ -75,6 +70,15 @@ func AuthMiddleware(log *zap.Logger, jwtBuilder TokenBuilder, userIDParser UserI
 			handler.ServeHTTP(writer, request)
 		})
 	}
+}
+
+func issueToken(builder TokenBuilder) (userID, token string, err error) {
+	userID, err = generateUserID()
+	if err != nil {
+		return "", "", err
+	}
+	token, err = builder.BuildJWTString(userID, TokenExp)
+	return userID, token, err
 }
 
 func generateUserID() (string, error) {

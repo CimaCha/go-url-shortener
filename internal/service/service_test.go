@@ -219,22 +219,24 @@ func TestServiceShortenBatchRejectsEmptyList(t *testing.T) {
 	assert.Nil(t, got)
 }
 
-func TestServiceShortenBatchRejectsEmptyRecord(t *testing.T) {
+func TestServiceShortenBatchRejectsInvalidRecord(t *testing.T) {
 	controller := gomock.NewController(t)
 	storage := mocks.NewMockURLStorage(controller)
 
 	tests := []struct {
-		name  string
-		batch []*model.OriginalURLRecord
+		name    string
+		batch   []*model.OriginalURLRecord
+		wantErr error
 	}{
-		{name: "nil record", batch: []*model.OriginalURLRecord{nil}},
-		{name: "empty original URL", batch: []*model.OriginalURLRecord{{CorrelationID: "first"}}},
+		{name: "nil record", batch: []*model.OriginalURLRecord{nil}, wantErr: ErrEmptyURL},
+		{name: "empty original URL", batch: []*model.OriginalURLRecord{{CorrelationID: "first"}}, wantErr: ErrEmptyURL},
+		{name: "malformed UTF-8", batch: []*model.OriginalURLRecord{{OriginalURL: "https://example.com/\xff"}}, wantErr: ErrInvalidURL},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := newTestService(t, storage, testMaxShortURLAttempts, 10).ShortenBatch(context.Background(), tt.batch, "user-id")
-			assert.ErrorIs(t, err, ErrEmptyURL)
+			assert.ErrorIs(t, err, tt.wantErr)
 			assert.Nil(t, got)
 		})
 	}
