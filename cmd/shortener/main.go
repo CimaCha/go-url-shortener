@@ -17,6 +17,7 @@ import (
 	"github.com/CimaCha/go-url-shortener/internal/authentication"
 	"github.com/CimaCha/go-url-shortener/internal/cert"
 	"github.com/CimaCha/go-url-shortener/internal/config"
+	"github.com/CimaCha/go-url-shortener/internal/grpcserver"
 	apideletebatch "github.com/CimaCha/go-url-shortener/internal/handler/delete-url-batch"
 	internalstats "github.com/CimaCha/go-url-shortener/internal/handler/get-api-internal-stat"
 	userurls "github.com/CimaCha/go-url-shortener/internal/handler/get-api-user-urls"
@@ -167,7 +168,9 @@ func run(log zap.Logger) (runErr error) {
 		deleteURLsHandler,
 		statsHandler)
 
-	server := &http.Server{Addr: cfg.Address, Handler: router}
+	rpc := grpcserver.New(log.With(zap.String("layer", "grpc")), &urlService, cfg.BasicShortenAddress, jwtBuilder, userIDParser, producer)
+	defer rpc.Stop()
+	server := newHTTPServer(cfg.Address, router, rpc, cfg.EnableHTTPS)
 	serve := server.ListenAndServe
 	if cfg.EnableHTTPS {
 		certificate, certErr := cert.GenerateCert()
@@ -179,7 +182,7 @@ func run(log zap.Logger) (runErr error) {
 	}
 
 	if err := serveUntilShutdown(shutdownCtx, server, serve); err != nil {
-		log.Error("HTTP server stopped", zap.Error(err))
+		log.Error("HTTP and gRPC server stopped", zap.Error(err))
 		return err
 	}
 	return nil

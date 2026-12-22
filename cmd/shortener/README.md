@@ -9,5 +9,24 @@
 Директория `cmd/shortener` содержит:
 - точку входа в приложение (функция `main`)
 - инициализацию зависимостей (можно вынести в отдельный пакет `internal/app`)
-- настройку и запуск HTTP-сервера (можно вынести в отдельный пакет `internal/router`)
+- настройку и запуск сервера HTTP и gRPC
 - обработку сигналов завершения работы приложения
+
+## gRPC
+
+Сервис `shortener.v1.ShortenerService` слушает на том же адресе, что и HTTP (`-a`, `SERVER_ADDRESS`, `server_address`). При включённом `-s` (`ENABLE_HTTPS`, `enable_https`) оба протокола используют TLS. Без TLS gRPC использует HTTP/2 в открытом виде. `ShortenURL` и `ListUserURLs` формируют короткие ссылки с настроенным `base_url`.
+
+При первом вызове без `authorization` сервер выдаёт `Bearer <JWT>` в заголовке metadata ответа. Передавайте это значение в metadata `authorization` следующих запросов. Также принимается JWT из HTTP-cookie `jwt`. При повторном сокращении того же URL возвращается `AlreadyExists`, а существующий короткий URL доступен в деталях статуса `URLShortenResponse`.
+
+Новые URL должны быть в UTF-8. Если старый URL содержит некорректные байты, `ExpandURL` и `ListUserURLs` заменяют их на `�` в ответе. Сохранённое значение остаётся исходным.
+
+`ListUserURLs` возвращает все ссылки одним сообщением. Go-клиент по умолчанию принимает сообщения до 4 МиБ. Для более длинного списка задайте подходящий предел на вызове, например `client.ListUserURLs(ctx, &emptypb.Empty{}, grpc.MaxCallRecvMsgSize(8*1024*1024))`.
+
+Для генерации Go-кода с Opaque API из корня проекта нужны `protoc`, `protoc-gen-go` и `protoc-gen-go-grpc`.
+
+```sh
+protoc -I . --go_out=. --go_opt=paths=source_relative \
+  --go-grpc_out=. --go-grpc_opt=paths=source_relative grpc/service.proto
+```
+
+Если стандартные файлы protobuf установлены отдельно, добавьте их каталог через `-I`.
