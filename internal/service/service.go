@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/CimaCha/go-url-shortener/internal/model"
 	"github.com/CimaCha/go-url-shortener/internal/repository"
@@ -17,6 +18,8 @@ var (
 	ErrURLHasGone = errors.New("URL was deleted")
 	// ErrEmptyURL indicates that a URL is empty.
 	ErrEmptyURL = errors.New("empty URL")
+	// ErrInvalidURL indicates that the original URL is malformed UTF-8.
+	ErrInvalidURL = errors.New("URL must be valid UTF-8")
 	// ErrEmptyURLList indicates that a URL batch is empty.
 	ErrEmptyURLList = errors.New("empty URL list")
 	// ErrURLNotFound indicates that a short URL does not exist.
@@ -95,8 +98,8 @@ func (s Service) Close() {
 
 // Shorten stores a URL and returns its short ID; an existing URL returns ErrFullURLExists.
 func (s Service) Shorten(ctx context.Context, fullURL string, userID string) (string, error) {
-	if fullURL == "" {
-		return "", ErrEmptyURL
+	if err := validateOriginalURL(fullURL); err != nil {
+		return "", err
 	}
 	for range s.maxShortURLAttempts {
 		shortURL := rand.Text()
@@ -113,6 +116,16 @@ func (s Service) Shorten(ctx context.Context, fullURL string, userID string) (st
 	}
 
 	return "", ErrUniqueShortURL
+}
+
+func validateOriginalURL(url string) error {
+	if url == "" {
+		return ErrEmptyURL
+	}
+	if !utf8.ValidString(url) {
+		return ErrInvalidURL
+	}
+	return nil
 }
 
 // Resolve returns the original URL for a short ID, including not-found and gone errors.
@@ -139,8 +152,11 @@ func (s Service) ShortenBatch(ctx context.Context, fullURLBatch []*model.Origina
 		return nil, ErrEmptyURLList
 	}
 	for _, record := range fullURLBatch {
-		if record == nil || record.OriginalURL == "" {
+		if record == nil {
 			return nil, ErrEmptyURL
+		}
+		if err := validateOriginalURL(record.OriginalURL); err != nil {
+			return nil, err
 		}
 	}
 	for range s.maxShortURLAttempts {
@@ -317,6 +333,10 @@ func (s Service) processDeleteTasks(batchSize int, interval time.Duration, onErr
 			flush()
 		}
 	}
+}
+
+func (s Service) GetInternalStat(ctx context.Context) (*model.InternalStats, error) {
+	return s.storage.GetInternalStat(ctx)
 }
 
 func fanIn(inputs ...<-chan DeleteTask) <-chan DeleteTask {

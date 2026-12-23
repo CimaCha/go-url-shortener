@@ -56,7 +56,7 @@ func (h Handler) ServeHTTP(res http.ResponseWriter, req *http.Request) {
 	}
 	shortURLs, err := h.service.ShortenBatch(req.Context(), decodedBody, authentication.UserID(req.Context()))
 	if err != nil {
-		if errors.Is(err, service.ErrEmptyURLList) || errors.Is(err, service.ErrEmptyURL) {
+		if errors.Is(err, service.ErrEmptyURLList) || errors.Is(err, service.ErrEmptyURL) || errors.Is(err, service.ErrInvalidURL) {
 			http.Error(res, err.Error(), http.StatusBadRequest)
 		} else {
 			h.log.Error("can't shorten URL", zap.Error(err))

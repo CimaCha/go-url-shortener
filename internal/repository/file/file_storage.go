@@ -150,3 +150,10 @@ func (f *Storage) persist(memory *repository.MemoryURLStorage) error {
 	}
 	return f.writer.WriteRecords(buffer.pointers)
 }
+
+func (s *Storage) GetInternalStat(ctx context.Context) (*model.InternalStats, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.memory.GetInternalStat(ctx)
+}

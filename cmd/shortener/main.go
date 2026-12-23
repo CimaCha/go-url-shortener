@@ -17,7 +17,9 @@ import (
 	"github.com/CimaCha/go-url-shortener/internal/authentication"
 	"github.com/CimaCha/go-url-shortener/internal/cert"
 	"github.com/CimaCha/go-url-shortener/internal/config"
+	"github.com/CimaCha/go-url-shortener/internal/grpcserver"
 	apideletebatch "github.com/CimaCha/go-url-shortener/internal/handler/delete-url-batch"
+	internalstats "github.com/CimaCha/go-url-shortener/internal/handler/get-api-internal-stat"
 	userurls "github.com/CimaCha/go-url-shortener/internal/handler/get-api-user-urls"
 	fullurl "github.com/CimaCha/go-url-shortener/internal/handler/get-full-url"
 	getping "github.com/CimaCha/go-url-shortener/internal/handler/get-ping"
@@ -122,6 +124,10 @@ func run(log zap.Logger) (runErr error) {
 			runErr = errors.Join(runErr, fmt.Errorf("drain URL deletions: %w", err))
 		}
 	}()
+	statsHandler, err := internalstats.NewHandler(*log.With(zap.String("handler", "internal stats")), urlService, cfg.TrustedSubnet, cfg.TrustedProxySubnet)
+	if err != nil {
+		return err
+	}
 
 	jwtBuilder := authentication.NewJWTBuilder([]byte(cfg.SecretKey))
 	userIDParser := authentication.NewUserIDParser([]byte(cfg.SecretKey))
@@ -152,16 +158,20 @@ func run(log zap.Logger) (runErr error) {
 	router := shortenerrouter.New(
 		log.With(zap.String("layer", "router")),
 		jwtBuilder,
-		userIDParser,
-		shortenAudit(shortenURLHandler),
-		shortenAudit(apiShortenURLHandler),
-		followAudit(getFullURLHandler),
-		pingHandler,
-		apiShortenBatchHandler,
-		userURLsHandler,
-		deleteURLsHandler)
+		userIDParser).
+		WithShorten(shortenAudit(shortenURLHandler)).
+		WithAPIShorten(shortenAudit(apiShortenURLHandler)).
+		WithGetFullURL(followAudit(getFullURLHandler)).
+		WithPing(pingHandler).
+		WithAPIShortenBatch(apiShortenBatchHandler).
+		WithGetUserURLs(userURLsHandler).
+		WithDeleteUserURLs(deleteURLsHandler).
+		WithInternalStats(statsHandler).
+		Build()
 
-	server := &http.Server{Addr: cfg.Address, Handler: router}
+	rpc := grpcserver.New(log.With(zap.String("layer", "grpc")), &urlService, cfg.BasicShortenAddress, jwtBuilder, userIDParser, producer)
+	defer rpc.Stop()
+	server := newHTTPServer(cfg.Address, router, rpc, cfg.EnableHTTPS)
 	serve := server.ListenAndServe
 	if cfg.EnableHTTPS {
 		certificate, certErr := cert.GenerateCert()
@@ -173,7 +183,7 @@ func run(log zap.Logger) (runErr error) {
 	}
 
 	if err := serveUntilShutdown(shutdownCtx, server, serve); err != nil {
-		log.Error("HTTP server stopped", zap.Error(err))
+		log.Error("HTTP and gRPC server stopped", zap.Error(err))
 		return err
 	}
 	return nil

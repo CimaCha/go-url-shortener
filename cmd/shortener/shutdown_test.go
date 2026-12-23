@@ -19,13 +19,18 @@ import (
 	"testing"
 	"time"
 
+	shortenerpb "github.com/CimaCha/go-url-shortener/grpc"
+	"github.com/CimaCha/go-url-shortener/internal/audit"
 	"github.com/CimaCha/go-url-shortener/internal/authentication"
+	"github.com/CimaCha/go-url-shortener/internal/grpcserver"
 	apideletebatch "github.com/CimaCha/go-url-shortener/internal/handler/delete-url-batch"
 	"github.com/CimaCha/go-url-shortener/internal/repository"
 	"github.com/CimaCha/go-url-shortener/internal/repository/file"
 	"github.com/CimaCha/go-url-shortener/internal/service"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 func TestGracefulShutdownLifecycle(t *testing.T) {
@@ -143,6 +148,109 @@ func TestGracefulShutdownLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	_, err = reopened.FindFullURL(ctx, shortID)
 	require.ErrorIs(t, err, repository.ErrURLHasGone)
+}
+
+type blockingShortenStorage struct {
+	service.URLStorage
+	started chan struct{}
+	release <-chan struct{}
+}
+
+func (s blockingShortenStorage) SaveShortURL(ctx context.Context, id, originalURL, userID string) (string, error) {
+	close(s.started)
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-s.release:
+		return s.URLStorage.SaveShortURL(ctx, id, originalURL, userID)
+	}
+}
+
+func TestGracefulShutdownWaitsForActiveGRPC(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "urls.json")
+	storage, err := file.NewFileStorage(path)
+	require.NoError(t, err)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer listener.Close()
+
+	started := make(chan struct{})
+	releaseWrite := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseWrite) })
+	urls := service.NewService(blockingShortenStorage{storage, started, releaseWrite}, 1, 1)
+	key := []byte("shutdown-test")
+	const baseURL = "http://short.example"
+	rpc := grpcserver.New(zap.NewNop(), &urls, baseURL, authentication.NewJWTBuilder(key), authentication.NewUserIDParser(key), audit.Producer{})
+	server := newHTTPServer(listener.Addr().String(), http.NotFoundHandler(), rpc, false)
+	shutdownCtx, shutdown := context.WithCancel(t.Context())
+	shutdownStarted := make(chan struct{})
+	server.RegisterOnShutdown(func() { close(shutdownStarted) })
+	serverDone := make(chan error, 1)
+	go func() {
+		err := serveUntilShutdown(shutdownCtx, server, func() error { return server.Serve(listener) })
+		rpc.Stop()
+		urls.Close()
+		serverDone <- err
+	}()
+	defer func() {
+		release()
+		shutdown()
+		_ = server.Close()
+	}()
+
+	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	defer conn.Close()
+	client := shortenerpb.NewShortenerServiceClient(conn)
+	const originalURL = "https://example.com/shutdown"
+	type result struct {
+		response *shortenerpb.URLShortenResponse
+		err      error
+	}
+	requestDone := make(chan result, 1)
+	go func() {
+		resp, err := client.ShortenURL(ctx, shortenerpb.URLShortenRequest_builder{Url: originalURL}.Build())
+		requestDone <- result{resp, err}
+	}()
+	select {
+	case <-started:
+	case response := <-requestDone:
+		t.Fatalf("RPC completed before reaching storage: %v", response.err)
+	case <-ctx.Done():
+		t.Fatal("RPC did not reach storage")
+	}
+
+	shutdown()
+	select {
+	case <-shutdownStarted:
+	case <-ctx.Done():
+		t.Fatal("server did not start shutting down")
+	}
+	release()
+	var id string
+	select {
+	case response := <-requestDone:
+		require.NoError(t, response.err)
+		var ok bool
+		id, ok = strings.CutPrefix(response.response.GetResult(), baseURL+"/")
+		require.True(t, ok)
+		require.NotEmpty(t, id)
+	case <-ctx.Done():
+		t.Fatal("active RPC did not complete")
+	}
+	select {
+	case err := <-serverDone:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("server did not finish shutting down")
+	}
+	reopened, err := file.NewFileStorage(path)
+	require.NoError(t, err)
+	storedURL, err := reopened.FindFullURL(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, originalURL, storedURL)
 }
 
 func TestGracefulShutdownSignals(t *testing.T) {

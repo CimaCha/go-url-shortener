@@ -66,7 +66,7 @@ func (h Handler) ServeHTTP(res http.ResponseWriter, req *http.Request) {
 			_, _ = res.Write(responseBody)
 			return
 		}
-		if errors.Is(err, service.ErrEmptyURL) {
+		if errors.Is(err, service.ErrEmptyURL) || errors.Is(err, service.ErrInvalidURL) {
 			http.Error(res, err.Error(), http.StatusBadRequest)
 		} else {
 			h.log.Error("can't shorten URL", zap.Error(err))
