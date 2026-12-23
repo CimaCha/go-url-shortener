@@ -158,15 +158,16 @@ func run(log zap.Logger) (runErr error) {
 	router := shortenerrouter.New(
 		log.With(zap.String("layer", "router")),
 		jwtBuilder,
-		userIDParser,
-		shortenAudit(shortenURLHandler),
-		shortenAudit(apiShortenURLHandler),
-		followAudit(getFullURLHandler),
-		pingHandler,
-		apiShortenBatchHandler,
-		userURLsHandler,
-		deleteURLsHandler,
-		statsHandler)
+		userIDParser).
+		WithShorten(shortenAudit(shortenURLHandler)).
+		WithAPIShorten(shortenAudit(apiShortenURLHandler)).
+		WithGetFullURL(followAudit(getFullURLHandler)).
+		WithPing(pingHandler).
+		WithAPIShortenBatch(apiShortenBatchHandler).
+		WithGetUserURLs(userURLsHandler).
+		WithDeleteUserURLs(deleteURLsHandler).
+		WithInternalStats(statsHandler).
+		Build()
 
 	rpc := grpcserver.New(log.With(zap.String("layer", "grpc")), &urlService, cfg.BasicShortenAddress, jwtBuilder, userIDParser, producer)
 	defer rpc.Stop()

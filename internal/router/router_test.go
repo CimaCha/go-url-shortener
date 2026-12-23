@@ -77,7 +77,16 @@ func TestRouter(t *testing.T) {
 				gotHandler = "internal-stats"
 				res.WriteHeader(http.StatusOK)
 			})
-			router := New(zap.NewNop(), authentication.JWTBuilder{SecretKey: []byte("test-secret")}, authentication.NewUserIDParser([]byte("test-secret")), shortenURLHandler, apiShortenURLHandler, getFullURLHandler, pingHandler, apiShortenBatchHandler, userURLsHandler, deleteURLsHandler, internalStatsHandler)
+			router := newTestBuilder().
+				WithShorten(shortenURLHandler).
+				WithAPIShorten(apiShortenURLHandler).
+				WithGetFullURL(getFullURLHandler).
+				WithPing(pingHandler).
+				WithAPIShortenBatch(apiShortenBatchHandler).
+				WithGetUserURLs(userURLsHandler).
+				WithDeleteUserURLs(deleteURLsHandler).
+				WithInternalStats(internalStatsHandler).
+				Build()
 			request := httptest.NewRequest(tt.method, tt.path, strings.NewReader("https://example.com"))
 			request.Header.Set("Content-Type", tt.contentType)
 			response := httptest.NewRecorder()
@@ -92,7 +101,7 @@ func TestRouter(t *testing.T) {
 }
 
 func TestRouterDoesNotExposePprof(t *testing.T) {
-	router := New(zap.NewNop(), authentication.JWTBuilder{SecretKey: []byte("test-secret")}, authentication.NewUserIDParser([]byte("test-secret")), http.NotFoundHandler(), http.NotFoundHandler(), http.NotFoundHandler(), http.NotFoundHandler(), http.NotFoundHandler(), http.NotFoundHandler(), http.NotFoundHandler(), http.NotFoundHandler())
+	router := newTestBuilder().WithGetFullURL(http.NotFoundHandler()).Build()
 
 	for _, path := range []string{"/debug/pprof/", "/debug/pprof/heap"} {
 		t.Run(path, func(t *testing.T) {
@@ -101,6 +110,11 @@ func TestRouterDoesNotExposePprof(t *testing.T) {
 			assert.Equal(t, http.StatusNotFound, response.Code)
 		})
 	}
+}
+
+func newTestBuilder() *Builder {
+	key := []byte("test-secret")
+	return New(zap.NewNop(), authentication.NewJWTBuilder(key), authentication.NewUserIDParser(key))
 }
 
 func gzipRequestBody(t *testing.T, body string) []byte {
@@ -237,11 +251,7 @@ func TestRouterGzipMiddleware(t *testing.T) {
 				_, err = writer.Write([]byte(`{"result":"short"}`))
 				require.NoError(t, err)
 			})
-			getFullURLHandler := http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-				gotHandler = "full"
-				writer.WriteHeader(http.StatusTemporaryRedirect)
-			})
-			router := New(zap.NewNop(), authentication.JWTBuilder{SecretKey: []byte("test-secret")}, authentication.NewUserIDParser([]byte("test-secret")), shortenURLHandler, apiShortenURLHandler, getFullURLHandler, http.NotFoundHandler(), http.NotFoundHandler(), http.NotFoundHandler(), http.NotFoundHandler(), http.NotFoundHandler())
+			router := newTestBuilder().WithShorten(shortenURLHandler).WithAPIShorten(apiShortenURLHandler).Build()
 			request := httptest.NewRequest(http.MethodPost, tt.path, bytes.NewReader(tt.body(t)))
 			request.Header.Set("Content-Type", tt.contentType)
 			if tt.acceptEncoding != "" {

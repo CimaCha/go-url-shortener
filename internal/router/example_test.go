@@ -28,13 +28,15 @@ func exampleRouter() (http.Handler, func()) {
 	urls := service.NewService(repository.NewMemoryURLStorage(nil), 5, 2)
 	deleteHandler := apideletebatch.NewAPIDeleteBatchHandler(log, urls, 1, time.Second)
 	r := New(zap.NewNop(), authentication.NewJWTBuilder([]byte("example-secret")),
-		authentication.NewUserIDParser([]byte("example-secret")),
-		shortenurl.NewShortenURLHandler(log, urls, "http://short"),
-		apishortenurl.NewAPIShortenURLHandler(log, urls, "http://short"),
-		fullurl.NewGetFullURLHandler(log, urls),
-		ping.NewDBConnectionPingHandler(log, ping.PingFunc(func(_ context.Context) error { return nil })),
-		apishortenbatch.NewAPIShortenBatchHandler(log, urls, "http://short"),
-		userurls.NewHandler(log, urls, "http://short"), deleteHandler, http.NotFoundHandler())
+		authentication.NewUserIDParser([]byte("example-secret"))).
+		WithShorten(shortenurl.NewShortenURLHandler(log, urls, "http://short")).
+		WithAPIShorten(apishortenurl.NewAPIShortenURLHandler(log, urls, "http://short")).
+		WithGetFullURL(fullurl.NewGetFullURLHandler(log, urls)).
+		WithPing(ping.NewDBConnectionPingHandler(log, ping.PingFunc(func(_ context.Context) error { return nil }))).
+		WithAPIShortenBatch(apishortenbatch.NewAPIShortenBatchHandler(log, urls, "http://short")).
+		WithGetUserURLs(userurls.NewHandler(log, urls, "http://short")).
+		WithDeleteUserURLs(deleteHandler).
+		Build()
 	return r, func() {
 		deleteHandler.Close()
 		urls.Close()
