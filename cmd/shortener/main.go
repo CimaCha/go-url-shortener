@@ -124,7 +124,7 @@ func run(log zap.Logger) (runErr error) {
 			runErr = errors.Join(runErr, fmt.Errorf("drain URL deletions: %w", err))
 		}
 	}()
-	statsHandler, err := internalstats.NewHandler(*log.With(zap.String("handler", "internal stats")), urlService, cfg.TrustedSubnet)
+	statsHandler, err := internalstats.NewHandler(*log.With(zap.String("handler", "internal stats")), urlService, cfg.TrustedSubnet, cfg.TrustedProxySubnet)
 	if err != nil {
 		return err
 	}

@@ -80,7 +80,7 @@ func isolateConfig(t *testing.T, args []string) {
 		"SERVER_ADDRESS", "BASE_URL", "FILE_STORAGE_PATH", "DATABASE_DSN", "SECRET_KEY",
 		"MAX_SHORTEN_ATTEMPTS", "DELETE_BATCH_CONCURRENCY", "DELETE_BATCH_SIZE",
 		"DELETION_TIMEOUT", "AUDIT_FILE", "AUDIT_URL", "ENABLE_HTTPS", "CONFIG",
-		"TRUSTED_SUBNET",
+		"TRUSTED_SUBNET", "TRUSTED_PROXY_SUBNET",
 	} {
 		t.Setenv(name, "")
 	}
@@ -250,6 +250,7 @@ func TestConfigFile(t *testing.T) {
 		"audit_file": "/tmp/audit",
 		"audit_url": "https://audit.example",
 		"trusted_subnet": "192.0.2.0/24",
+		"trusted_proxy_subnet": "198.51.100.10/32",
 		"enable_https": true
 	}`)
 	want := &Config{
@@ -257,7 +258,7 @@ func TestConfigFile(t *testing.T) {
 		FilePath: "/tmp/urls", DatabaseURL: "postgres://db/urls", SecretKey: "test-key",
 		MaxShortURLsAttempts: 7, DeleteBatchConcurrency: 3, DeleteBatchSize: 20, DeletionTimeout: 4,
 		AuditFile: "/tmp/audit", AuditURL: "https://audit.example", EnableHTTPS: true, ConfigFile: path,
-		TrustedSubnet: "192.0.2.0/24",
+		TrustedSubnet: "192.0.2.0/24", TrustedProxySubnet: "198.51.100.10/32",
 	}
 
 	for _, source := range []string{"-c", "-config", "CONFIG"} {
@@ -276,19 +277,21 @@ func TestConfigFile(t *testing.T) {
 }
 
 func TestTrustedSubnetSources(t *testing.T) {
-	path := writeConfig(t, `{"trusted_subnet":"192.0.2.0/24"}`)
+	path := writeConfig(t, `{"trusted_subnet":"192.0.2.0/24","trusted_proxy_subnet":"192.0.2.10/32"}`)
 	for _, tt := range []struct {
-		name, env, want string
+		name, env, proxyEnv, want, wantProxy string
 	}{
-		{"flag overrides file", "", "198.51.100.0/24"},
-		{"environment overrides flag", "203.0.113.0/24", "203.0.113.0/24"},
+		{"flag overrides file", "", "", "198.51.100.0/24", "198.51.100.10/32"},
+		{"environment overrides flag", "203.0.113.0/24", "203.0.113.10/32", "203.0.113.0/24", "203.0.113.10/32"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			isolateConfig(t, []string{"-config", path, "-t", "198.51.100.0/24"})
+			isolateConfig(t, []string{"-config", path, "-t", "198.51.100.0/24", "-trusted-proxy-subnet", "198.51.100.10/32"})
 			t.Setenv("TRUSTED_SUBNET", tt.env)
+			t.Setenv("TRUSTED_PROXY_SUBNET", tt.proxyEnv)
 			cfg, err := New()
 			require.NoError(t, err)
 			require.Equal(t, tt.want, cfg.TrustedSubnet)
+			require.Equal(t, tt.wantProxy, cfg.TrustedProxySubnet)
 		})
 	}
 }

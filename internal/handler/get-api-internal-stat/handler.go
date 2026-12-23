@@ -11,36 +11,58 @@ import (
 	"go.uber.org/zap"
 )
 
-// Stater lists the URLs and users stat.
-type Stater interface {
+// StatProvider lists the URLs and users stat.
+type StatProvider interface {
 	GetInternalStat(ctx context.Context) (*model.InternalStats, error)
 }
 
 // Handler serves internal service statistics.
 type Handler struct {
 	log     zap.Logger
-	service Stater
-	trusted *net.IPNet
+	service StatProvider
+	clients *net.IPNet
+	proxies *net.IPNet
 }
 
-// NewHandler creates the statistics handler and validates the trusted subnet.
-func NewHandler(log zap.Logger, service Stater, trustedSubnet string) (Handler, error) {
-	h := Handler{log: log, service: service}
-	if trustedSubnet == "" {
-		return h, nil
-	}
-	_, subnet, err := net.ParseCIDR(trustedSubnet)
+// NewHandler creates the statistics handler and validates the client and proxy subnets.
+func NewHandler(log zap.Logger, service StatProvider, trustedSubnet, trustedProxySubnet string) (Handler, error) {
+	clients, err := parseSubnet("TRUSTED_SUBNET", trustedSubnet)
 	if err != nil {
-		return Handler{}, fmt.Errorf("invalid TRUSTED_SUBNET: %w", err)
+		return Handler{}, err
 	}
-	h.trusted = subnet
-	return h, nil
+	proxies, err := parseSubnet("TRUSTED_PROXY_SUBNET", trustedProxySubnet)
+	if err != nil {
+		return Handler{}, err
+	}
+	return Handler{log: log, service: service, clients: clients, proxies: proxies}, nil
+}
+
+func parseSubnet(setting, value string) (*net.IPNet, error) {
+	if value == "" {
+		return nil, nil
+	}
+	_, subnet, err := net.ParseCIDR(value)
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s: %w", setting, err)
+	}
+	return subnet, nil
+}
+
+func (h Handler) allowsRequest(req *http.Request) bool {
+	if h.clients == nil || h.proxies == nil {
+		return false
+	}
+	peer, _, err := net.SplitHostPort(req.RemoteAddr)
+	if err != nil || !h.proxies.Contains(net.ParseIP(peer)) {
+		return false
+	}
+	addresses := req.Header.Values("X-Real-IP")
+	return len(addresses) == 1 && h.clients.Contains(net.ParseIP(addresses[0]))
 }
 
 // ServeHTTP returns the number of short URLs and their owners.
 func (h Handler) ServeHTTP(res http.ResponseWriter, req *http.Request) {
-	addresses := req.Header.Values("X-Real-IP")
-	if h.trusted == nil || len(addresses) != 1 || !h.trusted.Contains(net.ParseIP(addresses[0])) {
+	if !h.allowsRequest(req) {
 		http.Error(res, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 		return
 	}
